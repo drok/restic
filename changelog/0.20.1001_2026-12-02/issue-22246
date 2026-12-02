@@ -1,0 +1,3 @@
+Bugfix: Fix spurious chmod failure on sftp backend
+
+https://github.com/restic/restic/issues/22246
