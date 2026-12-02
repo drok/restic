@@ -320,16 +320,19 @@ func tempSuffix() string {
 	return hex.EncodeToString(nonce[:])
 }
 
-func setFileReadonly(client *sftp.Client, path string, mode os.FileMode) error {
-	// clear owner/group/other write bits
-	readonlyMode := mode &^ 0o222
-	err := client.Chmod(path, readonlyMode)
-
+func setFileMode(client *sftp.Client, path string, mode os.FileMode) error {
+	err := client.Chmod(path, mode)
 	// if the operation is not supported in the sftp server we ignore it.
 	if errors.Is(err, sftp.ErrSSHFxOpUnsupported) {
 		return nil
 	}
 	return err
+}
+
+func setFileReadonly(client *sftp.Client, path string, mode os.FileMode) error {
+	// clear owner/group/other write bits
+	readonlyMode := mode &^ 0o222
+	return setFileMode(client, path, readonlyMode)
 }
 
 // Save stores data in the backend at the handle.
@@ -363,7 +366,7 @@ func (r *SFTP) Save(_ context.Context, h backend.Handle, rd backend.RewindReader
 	// pkg/sftp doesn't allow creating with a mode.
 	// Chmod while the file is still empty.
 	if err == nil {
-		err = f.Chmod(r.Modes.File)
+		err = setFileMode(r.c, tmpFilename, r.Modes.File)
 		if err != nil {
 			_ = f.Close()
 			return errors.Wrapf(err, "Chmod %v", tmpFilename)
