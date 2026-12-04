@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -39,11 +38,9 @@ type SFTP struct {
 	result <-chan error
 
 	posixRename       bool
-	chmodBeforeRemove atomic.Bool
 
 	layout.Layout
 	Config
-	util.Modes
 }
 
 var _ backend.Backend = &SFTP{}
@@ -160,13 +157,8 @@ func Open(_ context.Context, cfg Config, errorLog func(string, ...any)) (*SFTP, 
 }
 
 func open(sftp *SFTP, cfg Config) (*SFTP, error) {
-	fi, err := sftp.c.Stat(sftp.Layout.Filename(backend.Handle{Type: backend.ConfigFile}))
-	m := util.DeriveModesFromFileInfo(fi, err)
-	debug.Log("using (%03O file, %03O dir) permissions", m.File, m.Dir)
-
 	sftp.Config = cfg
 	sftp.p = cfg.Path
-	sftp.Modes = m
 	return sftp, nil
 }
 
@@ -180,24 +172,18 @@ func (r *SFTP) mkdirAllDataSubdirs(ctx context.Context, nconn uint) error {
 
 	for _, d := range r.Paths() {
 		g.Go(func() error {
-			// First try Mkdir, then chmod: for most directories in Paths
-			// this is two round trips. pkg/sftp has no mkdir that sets a
-			// mode. When the parent is missing, fall back to mkdirAll, which
-			// adds a Stat and recurses, taking several more round trips.
 			if err := r.c.Mkdir(d); err == nil {
-				return errors.Wrapf(r.c.Chmod(d, r.Modes.Dir), "Chmod %v", d)
+				return nil
 			}
-			return errors.Wrapf(r.mkdirAll(d, r.Modes.Dir), "MkdirAll %v", d)
+			return errors.Wrapf(r.mkdirAll(d), "MkdirAll %v", d)
 		})
 	}
 
 	return g.Wait()
 }
 
-// mkdirAll creates dir and any missing parent directories with the given mode.
-// (*sftp.Client).MkdirAll does not accept a mode, so directories would
-// otherwise inherit the SFTP server's umask.
-func (r *SFTP) mkdirAll(dir string, mode os.FileMode) error {
+// mkdirAll creates dir and any missing parent directories.
+func (r *SFTP) mkdirAll(dir string) error {
 	// If dir already exists, leave it and its mode untouched.
 	if fi, err := r.c.Stat(dir); err == nil {
 		if fi.IsDir() {
@@ -208,7 +194,7 @@ func (r *SFTP) mkdirAll(dir string, mode os.FileMode) error {
 
 	// Create the parent directory first, then dir itself.
 	if parent := path.Dir(dir); parent != dir && parent != "." {
-		if err := r.mkdirAll(parent, mode); err != nil {
+		if err := r.mkdirAll(parent); err != nil {
 			return err
 		}
 	}
@@ -221,7 +207,7 @@ func (r *SFTP) mkdirAll(dir string, mode os.FileMode) error {
 		return err
 	}
 
-	return r.c.Chmod(dir, mode)
+	return nil
 }
 
 // IsNotExist returns true if the error is caused by a not existing file.
@@ -280,8 +266,6 @@ func Create(ctx context.Context, cfg Config, errorLog func(string, ...any)) (*SF
 		return nil, err
 	}
 
-	sftp.Modes = util.DefaultModes
-
 	// test if config file already exists
 	_, err = sftp.c.Lstat(sftp.Layout.Filename(backend.Handle{Type: backend.ConfigFile}))
 	if err == nil {
@@ -320,18 +304,6 @@ func tempSuffix() string {
 	return hex.EncodeToString(nonce[:])
 }
 
-func setFileReadonly(client *sftp.Client, path string, mode os.FileMode) error {
-	// clear owner/group/other write bits
-	readonlyMode := mode &^ 0o222
-	err := client.Chmod(path, readonlyMode)
-
-	// if the operation is not supported in the sftp server we ignore it.
-	if errors.Is(err, sftp.ErrSSHFxOpUnsupported) {
-		return nil
-	}
-	return err
-}
-
 // Save stores data in the backend at the handle.
 func (r *SFTP) Save(_ context.Context, h backend.Handle, rd backend.RewindReader) error {
 	if err := r.clientError(); err != nil {
@@ -347,7 +319,7 @@ func (r *SFTP) Save(_ context.Context, h backend.Handle, rd backend.RewindReader
 
 	if r.IsNotExist(err) {
 		// error is caused by a missing directory, try to create it
-		mkdirErr := r.mkdirAll(r.Dirname(h), r.Modes.Dir)
+		mkdirErr := r.mkdirAll(r.Dirname(h))
 		if mkdirErr != nil {
 			debug.Log("error creating dir %v: %v", r.Dirname(h), mkdirErr)
 		} else {
@@ -358,16 +330,6 @@ func (r *SFTP) Save(_ context.Context, h backend.Handle, rd backend.RewindReader
 
 	if err != nil {
 		return errors.Wrapf(err, "OpenFile %v", tmpFilename)
-	}
-
-	// pkg/sftp doesn't allow creating with a mode.
-	// Chmod while the file is still empty.
-	if err == nil {
-		err = f.Chmod(r.Modes.File)
-		if err != nil {
-			_ = f.Close()
-			return errors.Wrapf(err, "Chmod %v", tmpFilename)
-		}
 	}
 
 	defer func() {
@@ -410,8 +372,7 @@ func (r *SFTP) Save(_ context.Context, h backend.Handle, rd backend.RewindReader
 	if err != nil {
 		return errors.Wrapf(err, "Rename %v", tmpFilename)
 	}
-	err = setFileReadonly(r.c, filename, r.Modes.File)
-	return errors.Wrapf(err, "setFileReadonly %v", filename)
+	return nil
 }
 
 // checkNoSpace checks if err was likely caused by lack of available space
@@ -510,34 +471,6 @@ func (r *SFTP) Remove(_ context.Context, h backend.Handle) error {
 	}
 
 	path := r.Filename(h)
-
-	if r.chmodBeforeRemove.Load() {
-		return r.removeWithChmod(path)
-	}
-
-	// optimistically try to remove the file
-	err := r.c.Remove(path)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, os.ErrPermission) {
-		return errors.Wrapf(err, "Remove %v", path)
-	}
-
-	// fallback to chmod + remove
-	// this is necessary on Windows where read-only files cannot be deleted without chmod.
-	if err := r.removeWithChmod(path); err != nil {
-		return err
-	}
-	r.chmodBeforeRemove.Store(true)
-	return nil
-}
-
-func (r *SFTP) removeWithChmod(path string) error {
-	err := r.c.Chmod(path, r.Modes.File)
-	if err != nil {
-		return errors.Wrapf(err, "Chmod %v", path)
-	}
 
 	return errors.Wrapf(r.c.Remove(path), "Remove %v", path)
 }
