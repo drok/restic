@@ -3,7 +3,6 @@ package sftp_test
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +74,7 @@ func BenchmarkBackendSFTP(t *testing.B) {
 	newTestSuite(t).RunBenchmarks(t)
 }
 
-func TestCreateCreatesBackendDirectories(t *testing.T) {
+func TestCreateDoesNotCreateDataDirectory(t *testing.T) {
 	if sftpServer == "" {
 		t.Skip("sftp server binary not found")
 	}
@@ -86,16 +85,9 @@ func TestCreateCreatesBackendDirectories(t *testing.T) {
 	rtest.OK(t, err)
 	defer func() { rtest.OK(t, be.Close()) }()
 
-	directories := 0
-	rtest.OK(t, filepath.WalkDir(cfg.Path, func(name string, d fs.DirEntry, err error) error {
-		if err != nil || !d.IsDir() {
-			return err
-		}
-		directories++
-		return nil
-	}))
-	if directories < 2 {
-		t.Fatalf("created %d directories, want backend subdirectories", directories)
+	_, err = os.Stat(filepath.Join(cfg.Path, "data"))
+	if !os.IsNotExist(err) {
+		t.Fatalf("data directory exists after backend creation: %v", err)
 	}
 }
 

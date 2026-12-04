@@ -26,7 +26,6 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 	"github.com/pkg/sftp"
-	"golang.org/x/sync/errgroup"
 )
 
 // SFTP is a backend in a directory accessed via SFTP.
@@ -37,7 +36,7 @@ type SFTP struct {
 	cmd    *exec.Cmd
 	result <-chan error
 
-	posixRename       bool
+	posixRename bool
 
 	layout.Layout
 	Config
@@ -162,26 +161,6 @@ func open(sftp *SFTP, cfg Config) (*SFTP, error) {
 	return sftp, nil
 }
 
-func (r *SFTP) mkdirAllDataSubdirs(ctx context.Context, nconn uint) error {
-	// Run multiple MkdirAll calls concurrently. These involve multiple
-	// round-trips and we do a lot of them, so this whole operation can be slow
-	// on high-latency links.
-	g, _ := errgroup.WithContext(ctx)
-	// Use errgroup's built-in semaphore, because r.sem is not initialized yet.
-	g.SetLimit(int(nconn))
-
-	for _, d := range r.Paths() {
-		g.Go(func() error {
-			if err := r.c.Mkdir(d); err == nil {
-				return nil
-			}
-			return errors.Wrapf(r.mkdirAll(d), "MkdirAll %v", d)
-		})
-	}
-
-	return g.Wait()
-}
-
 // mkdirAll creates dir and any missing parent directories.
 func (r *SFTP) mkdirAll(dir string) error {
 	// If dir already exists, leave it and its mode untouched.
@@ -270,11 +249,6 @@ func Create(ctx context.Context, cfg Config, errorLog func(string, ...any)) (*SF
 	_, err = sftp.c.Lstat(sftp.Layout.Filename(backend.Handle{Type: backend.ConfigFile}))
 	if err == nil {
 		return nil, errors.New("config file already exists")
-	}
-
-	// create paths for data and refs
-	if err = sftp.mkdirAllDataSubdirs(ctx, cfg.Connections); err != nil {
-		return nil, err
 	}
 
 	// repurpose existing connection

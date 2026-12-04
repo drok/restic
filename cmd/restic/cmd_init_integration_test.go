@@ -23,6 +23,9 @@ func testRunInit(t testing.TB, gopts global.Options) {
 	rtest.OK(t, err)
 	t.Logf("repository initialized at %v", gopts.Repo)
 
+	_, err = os.Stat(filepath.Join(gopts.Repo, "data"))
+	rtest.Assert(t, os.IsNotExist(err), "data directory exists after repository initialization: %v", err)
+
 	// create temporary junk files to verify that restic does not trip over them
 	for _, path := range []string{"index", "snapshots", "keys", "locks", filepath.Join("data", "00")} {
 		rtest.OK(t, os.MkdirAll(filepath.Join(gopts.Repo, path), 0700))

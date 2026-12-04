@@ -57,8 +57,8 @@ func Open(_ context.Context, cfg Config, _ func(string, ...any)) (*Local, error)
 	return open(cfg)
 }
 
-// Create creates all the necessary files and directories for a new local
-// backend at dir. Afterwards a new config blob should be created.
+// Create prepares a new local backend at dir. Afterwards a new config blob
+// should be created.
 func Create(_ context.Context, cfg Config, _ func(string, ...any)) (*Local, error) {
 	debug.Log("create local backend at %v", cfg.Path)
 
@@ -71,14 +71,6 @@ func Create(_ context.Context, cfg Config, _ func(string, ...any)) (*Local, erro
 	_, err = os.Lstat(be.Filename(backend.Handle{Type: backend.ConfigFile}))
 	if err == nil {
 		return nil, errors.New("config file already exists")
-	}
-
-	// create paths for data and refs
-	for _, d := range be.Paths() {
-		err := os.MkdirAll(d, be.Modes.Dir)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
 	}
 
 	return be, nil
