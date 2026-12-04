@@ -1,0 +1,7 @@
+Bugfix: Remove creation of data subdirs at init time
+
+They are created at backup time as needed
+Also don't use chmod on sftp backends. Admin policy,
+not user needs dictate the permissions.
+
+https://github.com/restic/restic/issues/22246

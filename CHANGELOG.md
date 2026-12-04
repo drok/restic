@@ -1,6 +1,8 @@
 # Table of Contents
 
+* [Changelog for unreleased](#changelog-for-restic-unreleased-unreleased)
 * [Changelog for 0.20.1001](#changelog-for-restic-0201001-2026-12-02)
+* [Changelog for 0.20.1002](#changelog-for-restic-0201002-2026-12-02)
 * [Changelog for 0.20.0](#changelog-for-restic-0200-2026-11-19)
 * [Changelog for 0.19.1](#changelog-for-restic-0191-2026-07-05)
 * [Changelog for 0.19.0](#changelog-for-restic-0190-2026-06-09)
@@ -44,8 +46,41 @@
 * [Changelog for 0.6.0](#changelog-for-restic-060-2017-05-29)
 
 
+# Changelog for restic unreleased (UNRELEASED)
+The following sections list the changes in restic unreleased relevant to
+restic users. The changes are ordered by importance.
+
+## Summary
+
+ * Fix #22246: Remove creation of data subdirs at init time
+
+## Details
+
+ * Bugfix #22246: Remove creation of data subdirs at init time
+
+   They are created at backup time as needed Also don't use chmod on sftp backends.
+   Admin policy, not user needs dictate the permissions.
+
+   https://github.com/restic/restic/issues/22246
+
+
 # Changelog for restic 0.20.1001 (2026-12-02)
 The following sections list the changes in restic 0.20.1001 relevant to
+restic users. The changes are ordered by importance.
+
+## Summary
+
+ * Fix #22246: Fix spurious chmod failure on sftp backend
+
+## Details
+
+ * Bugfix #22246: Fix spurious chmod failure on sftp backend
+
+   https://github.com/restic/restic/issues/22246
+
+
+# Changelog for restic 0.20.1002 (2026-12-02)
+The following sections list the changes in restic 0.20.1002 relevant to
 restic users. The changes are ordered by importance.
 
 ## Summary
